@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Test Bikin ai</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    
+  <header>
+  <div class="logo"><img src="robot.jpg" alt="Logo"></div>
+  <div>
+    <h1>Ai Irsan</h1>
+    <p class="subtitle">Gemini Version lite</p>
+  </div>
+</header>
+
+<div class="status" id="statusText">Siap menjawab pertanyaan anda!</div>
+
+<div id="chat"></div>
+
+<form id="composer">
+  <textarea id="prompt" rows="1" placeholder="Tulis pesan disini..."></textarea>
+  <button id="send" type="submit">Send</button>
+</form>
+  
+<script>
+
+// Ganti isi tanda kutip di bawah dengan API key Gemini kamu.
+const HARDCODED_API_KEY = "AQ.Ab8RN6LuIpau_nkPyrzHnKgXwogpVxlYASJCWwYVYrWh03H5kg";
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.0-flash:streamGenerateContent?alt=sse";
+
+let apiKey = HARDCODED_API_KEY;
+let history = [];
+
+const chatEl = document.getElementById("chat");
+const statusEl = document.getElementById("statusText");
+const form = document.getElementById("composer");
+const promptEl = document.getElementById("prompt");
+const sendBtn = document.getElementById("send");
+
+function addMessage(text, role) {
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return div;
+}
+
+function addTyping() {
+  const div = document.createElement("div");
+  div.className = "typing";
+  div.id = "typingIndicator";
+  div.textContent = "AI sedang mengetik...";
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function removeTyping() {
+  const t = document.getElementById("typingIndicator");
+  if (t) t.remove();
+}
+
+async function sendToGemini(userText, onChunk) {
+  history.push({ role: "user", parts: [{ text: userText }] });
+
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse";
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      contents: history
+    })
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const msg = errBody && errBody.error && errBody.error.message
+      ? errBody.error.message
+      : "Request gagal (status " + res.status + ")";
+    throw new Error(msg);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let fullReply = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const jsonStr = line.slice(6).trim();
+      if (!jsonStr) continue;
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const piece = parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content
+          ? parsed.candidates[0].content.parts.map(p => p.text || "").join("")
+          : "";
+        if (piece) {
+          fullReply += piece;
+          onChunk(fullReply);
+        }
+      } catch (e) {}
+    }
+  }
+
+  history.push({ role: "model", parts: [{ text: fullReply }] });
+  return fullReply;
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = promptEl.value.trim();
+
+  if (!apiKey) {
+    statusEl.textContent = "Masukkan dan simpan API key dulu sebelum chat.";
+    statusEl.className = "status warn";
+    return;
+  }
+  if (!text) return;
+
+  addMessage(text, "user");
+  promptEl.value = "";
+  sendBtn.disabled = true;
+  addTyping();
+
+  let aiDiv = null;
+
+  try {
+    await sendToGemini(text, (partial) => {
+      removeTyping();
+      if (!aiDiv) aiDiv = addMessage("", "ai");
+      aiDiv.textContent = partial;
+      chatEl.scrollTop = chatEl.scrollHeight;
+    });
+  } catch (err) {
+    removeTyping();
+    addMessage("Error: " + err.message, "error");
+  } finally {
+    sendBtn.disabled = false;
+    promptEl.focus();
+  }
+});
+
+promptEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    form.requestSubmit();
+  }
+});
+</script>
+
+</body>
+</html>
